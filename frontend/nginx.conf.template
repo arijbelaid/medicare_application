@@ -1,0 +1,43 @@
+server {
+  listen 80;
+  server_name _;
+  client_max_body_size 6m;    # envoi du diplôme (5 Mo maximum)
+  root /usr/share/nginx/html;
+  index index.html;
+
+  # DNS interne Docker : Nginx démarre même si les backends ne sont pas encore lancés
+  resolver 127.0.0.11 valid=10s ipv6=off;
+
+  gzip on;
+  gzip_types text/css application/javascript application/json image/svg+xml;
+
+  location /api/auth/ {
+    set $auth_up ${AUTH_SERVICE_URL};
+    proxy_pass $auth_up;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+  }
+
+  location /api/users {
+    set $user_up ${USER_SERVICE_URL};
+    proxy_pass $user_up;
+    proxy_set_header Host $host;
+  }
+
+  location /api/appointments {
+    set $appointment_up ${CARE_SERVICE_URL};
+    proxy_pass $appointment_up;
+    proxy_set_header Host $host;
+  }
+
+  location /api/treatments {
+    set $rx_up http://care-service:3003;
+    proxy_pass $rx_up;
+    proxy_set_header Host $host;
+    client_max_body_size 6m;
+    proxy_read_timeout 150s;
+  }
+
+  location /assets/ { expires 30d; add_header Cache-Control "public, immutable"; }
+  location / { add_header Cache-Control "no-cache"; try_files $uri /index.html; }
+}

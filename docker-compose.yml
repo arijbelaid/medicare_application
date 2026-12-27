@@ -1,0 +1,144 @@
+services:
+  postgres-auth:
+    image: postgres:16-alpine
+    container_name: medicare-auth-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-medicare}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-medicare_pwd}
+      POSTGRES_DB: ${POSTGRES_DB:-medicare_auth}
+    volumes:
+      - auth_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [medicare]
+    restart: unless-stopped
+
+  auth-service:
+    build: ./auth-service
+    container_name: medicare-auth-service
+    environment:
+      PORT: 3001
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-medicare}:${POSTGRES_PASSWORD:-medicare_pwd}@postgres-auth:5432/${POSTGRES_DB:-medicare_auth}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-medicare-secret-a-changer-en-production}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1d}
+      ADMIN_CODE: ${ADMIN_CODE:-medicare-admin-2026}
+      INTERNAL_KEY: ${INTERNAL_KEY:-cle-interne-dev-a-changer}
+      SMTP_URL: ${SMTP_URL:-smtp://mailpit:1025}
+      MAIL_FROM: ${MAIL_FROM:-}
+      GMAIL_USER: ${GMAIL_USER:-}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrateur}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@medicare.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+    depends_on:
+      postgres-auth:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "3001:3001"
+    networks: [medicare]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks: [medicare]
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo_data:/data/db
+    networks: [medicare]
+    restart: unless-stopped
+
+  user-service:
+    build: ./user-service
+    environment:
+      PORT: 3002
+      AUTH_SERVICE_URL: http://auth-service:3001
+      MONGO_URL: mongodb://mongo:27017
+      INTERNAL_KEY: ${INTERNAL_KEY:-cle-interne-dev-a-changer}
+    depends_on:
+      - auth-service
+      - mongo
+    ports:
+      - "3002:3002"
+    networks: [medicare]
+    restart: unless-stopped
+
+  postgres-appointments:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-medicare}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-medicare_pwd}
+      POSTGRES_DB: medicare_appointments
+    volumes:
+      - appointment_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d medicare_appointments"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [medicare]
+    restart: unless-stopped
+
+  care-service:
+    build: ./care-service
+    environment:
+      JDBC_URL: jdbc:postgresql://postgres-appointments:5432/medicare_appointments
+      DB_USER: ${POSTGRES_USER:-medicare}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-medicare_pwd}
+      MONGO_URL: mongodb://mongo:27017
+      AUTH_SERVICE_URL: http://auth-service:3001
+      USER_SERVICE_URL: http://user-service:3002
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.8-flash}
+    depends_on:
+      postgres-appointments:
+        condition: service_healthy
+      mongo:
+        condition: service_started
+      auth-service:
+        condition: service_started
+    ports:
+      - "3003:3003"
+    networks: [medicare]
+    restart: unless-stopped
+
+  # Boîte de réception de test : les e-mails s'affichent sur http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"
+    networks: [medicare]
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - auth-service
+      - user-service
+      - care-service
+    networks: [medicare]
+    restart: unless-stopped
+
+volumes:
+  auth_db_data:
+  appointment_db_data:
+  redis_data:
+  mongo_data:
+
+networks:
+  medicare:
+    name: medicare-net
