@@ -61,6 +61,12 @@ await expect('Médecin : refuse', call(`${API}/${again.id}`, { method: 'PATCH', 
 const history = (await call(API, { token: winner.token })).data;
 check('Historique complet', history[0]?.history.map((h) => h.status).join() === 'pending,confirmed,cancelled');
 await expect('Médecin : supprime un créneau libre', call(`${API}/slots/${slots[1].id}`, { method: 'DELETE', token: doc.token }), 204);
+const base = Date.now() + 320 * 3600e3;
+await expect('Médecin : ajoute deux créneaux', call(`${API}/slots`, { method: 'POST', token: doc.token, body: { start: new Date(base).toISOString(), end: new Date(base + 3600e3).toISOString(), duration: 30 } }), 201);
+const free = (await call(`${API}/doctors/${doc.user.id}/slots`, { token: p1.token })).data.filter((s) => new Date(s.start).getTime() >= base);
+const booked = (await call(API, { method: 'POST', token: p1.token, body: { slotId: free[0].id, reason: 'Avant' } })).data;
+await expect('Patient : modifie son rendez-vous', call(`${API}/${booked.id}`, { method: 'PUT', token: p1.token, body: { slotId: free[1].id, reason: 'Après' } }), 200);
+await expect('Médecin : ne peut pas utiliser la route patient', call(`${API}/${booked.id}`, { method: 'PUT', token: doc.token, body: { reason: 'x' } }), 403);
 const when = new Date(Date.now() + 240 * 3600e3).toISOString();
 await expect('Médecin : crée un rendez-vous', call(`${API}/doctor`, { method: 'POST', token: doc.token, body: { patientId: p1.user.id, start: when, reason: 'Contrôle' } }), 201);
 const made = (await call(API, { token: doc.token })).data.find((a) => a.reason === 'Contrôle');

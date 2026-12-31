@@ -1,5 +1,5 @@
 server {
-  listen 80;
+  listen 8080;
   server_name _;
   client_max_body_size 6m;    # envoi du diplôme (5 Mo maximum)
   root /usr/share/nginx/html;

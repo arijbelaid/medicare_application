@@ -14,3 +14,5 @@ Tests :
     docker compose exec auth-service node src/scripts/test-api.js
     docker compose exec auth-service node src/scripts/test-users.js
     docker compose exec auth-service node src/scripts/test-care.js
+
+Métriques Prometheus : `/metrics` sur les ports 3001, 3002 et 3003. Le front (Nginx sans root) écoute sur 8080, publié sur 3000.
