@@ -1,0 +1,78 @@
+name: CI MediCare
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write   # publication sur ghcr.io
+
+env:
+  COMPOSE_PROJECT_NAME: medicare
+  # version vérifiée : les 0.69.4 à 0.69.6 ont été compromises en mars 2026
+  TRIVY_IMAGE: aquasec/trivy:0.69.3
+  SERVICES: auth-service user-service care-service frontend
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Construire les images
+        run: docker compose build
+
+      - name: Démarrer l'application
+        run: docker compose up -d
+
+      - name: Attendre les services
+        run: |
+          for port in 3001 3002 3003; do
+            curl --retry 60 --retry-delay 3 --retry-all-errors -fsS "http://localhost:$port/health"
+            echo
+          done
+          curl --retry 10 --retry-delay 2 --retry-all-errors -fsSI http://localhost:3000
+
+      - name: Tests de l'authentification
+        run: docker compose exec -T auth-service node src/scripts/test-api.js
+
+      - name: Tests des utilisateurs
+        run: docker compose exec -T auth-service node src/scripts/test-users.js
+
+      - name: Tests des rendez-vous
+        run: docker compose exec -T auth-service node src/scripts/test-care.js
+
+      - name: Journaux en cas d'échec
+        if: failure()
+        run: docker compose logs --tail 100
+
+      - name: Scan Trivy (échec si faille critique corrigeable)
+        run: |
+          status=0
+          for s in $SERVICES; do
+            echo "::group::$s"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$PWD/.trivyignore:/.trivyignore" "$TRIVY_IMAGE" \
+              image --ignorefile /.trivyignore --severity CRITICAL --ignore-unfixed --exit-code 1 "medicare-$s" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Publier les images sur GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for s in $SERVICES; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/medicare-$s"
+            for tag in "$GITHUB_SHA" latest; do
+              docker tag "medicare-$s" "$image:$tag"
+              docker push "$image:$tag"
+            done
+          done
