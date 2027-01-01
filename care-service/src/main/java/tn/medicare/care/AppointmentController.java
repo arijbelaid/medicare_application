@@ -144,11 +144,35 @@ public class AppointmentController {
     List<Map<String, Object>> mine(@RequestHeader(value = "Authorization", required = false) String token) {
         var user = up.allow(token, "patient", "doctor");
         String column = "doctor".equals(user.get("role")) ? "doctor_id" : "patient_id";
-        var rows = db.queryForList("SELECT id, status, reason, doctor_name AS \"doctorName\", specialty, city, patient_name AS \"patientName\", "
+        var rows = db.queryForList("SELECT id, doctor_id AS \"doctorId\", status, reason, doctor_name AS \"doctorName\", specialty, city, patient_name AS \"patientName\", "
             + "patient_phone AS \"patientPhone\", starts_at AS start, ends_at AS \"end\" FROM appointments WHERE " + column + " = ? ORDER BY starts_at", id(user.get("id")));
         for (var row : rows)
             row.put("history", db.queryForList("SELECT status, actor_role AS \"by\", changed_at AS \"at\" FROM appointment_history WHERE appointment_id = ? ORDER BY id", row.get("id")));
         return rows;
+    }
+
+    // Le patient modifie son rendez-vous : motif et, s'il le souhaite, un autre créneau du même médecin
+    @PutMapping(BASE + "/{appointmentId}")
+    Map<String, Object> reschedule(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable int appointmentId,
+            @RequestBody Map<String, Object> body) {
+        int patient = id(up.allow(token, "patient").get("id"));
+        tx.executeWithoutResult(status -> {
+            var found = db.queryForList("SELECT * FROM appointments WHERE id = ? AND patient_id = ? AND status IN ('pending','confirmed') AND starts_at > now()",
+                appointmentId, patient);
+            if (found.isEmpty()) throw new ApiException(409, "Ce rendez-vous ne peut plus être modifié.");
+            db.update("UPDATE appointments SET reason = ? WHERE id = ?", text(body, "reason", 500), appointmentId);
+            int slotId = id(body.get("slotId"));
+            if (slotId == 0) return; // même date
+            var slots = db.queryForList("SELECT * FROM slots s WHERE id = ? AND doctor_id = ? AND starts_at > now() AND " + FREE,
+                slotId, found.get(0).get("doctor_id"));
+            if (slots.isEmpty()) throw new ApiException(409, "Ce créneau n’est plus disponible.");
+            var slot = slots.get(0);
+            // nouvelle date : le médecin doit confirmer à nouveau
+            db.update("UPDATE appointments SET slot_id = ?, starts_at = ?, ends_at = ?, status = 'pending' WHERE id = ?",
+                slotId, slot.get("starts_at"), slot.get("ends_at"), appointmentId);
+            history(appointmentId, "pending", "patient");
+        });
+        return Map.of("ok", true);
     }
 
     @PatchMapping(BASE + "/{appointmentId}")

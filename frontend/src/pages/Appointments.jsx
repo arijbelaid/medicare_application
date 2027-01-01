@@ -45,6 +45,19 @@ export default function Appointments() {
     ? [['patient', 'Patient', 'select', (patients || []).map((p) => `${p.id} - ${p.name}`)], ['start', 'Date et heure', 'datetime-local'], ['reason', 'Motif']]
     : [['start', 'Date et heure', 'datetime-local'], ['status', 'Statut', 'select', ['pending', 'confirmed', 'refused', 'cancelled'].map((k) => STATUS[k][1])], ['reason', 'Motif']];
 
+  const [change, setChange] = useState(null); // { appt, slots }
+  const label = (s) => `${day(s.start)} à ${hour(s.start)}`;
+  const openChange = async (a) => {
+    setErr('');
+    try { setChange({ appt: a, slots: await api.req(`/api/appointments/doctors/${a.doctorId}/slots`) }); } catch (e) { setErr(e.message); }
+  };
+  const saveChange = async (f) => {
+    const slot = change.slots.find((s) => label(s) === f.slot);
+    await api.req(`/api/appointments/${change.appt.id}`, { method: 'PUT', body: { slotId: slot?.id, reason: f.reason } });
+    setChange(null);
+    await load();
+  };
+
   const act = async (a, action, question) => {
     if (question && !window.confirm(question)) return;
     setErr(''); setBusy(true);
@@ -105,12 +118,19 @@ export default function Appointments() {
                     <button className="btn danger" disabled={busy} onClick={() => act(a, 'refuse', 'Refuser cette demande ?')}>Refuser</button>
                   </>
                 )}
+                {!isDoctor && <button className="btn light" disabled={busy} onClick={() => openChange(a)}>Modifier</button>}
                 {(!isDoctor || a.status === 'confirmed') && <button className="btn danger" disabled={busy} onClick={() => act(a, 'cancel', 'Annuler ce rendez-vous ?')}>Annuler</button>}
               </div>
             )}
           </article>
         ))}
       </div>
+      {change && (
+        <Modal title="Modifier mon rendez-vous" onClose={() => setChange(null)}>
+          <EditForm fields={[['slot', 'Créneau', 'select', ['Garder la date actuelle', ...change.slots.map(label)]], ['reason', 'Motif']]}
+            initial={{ slot: 'Garder la date actuelle', reason: change.appt.reason || '' }} onCancel={() => setChange(null)} onSubmit={saveChange} />
+        </Modal>
+      )}
       {edit && (
         <Modal title={isNew ? 'Nouveau rendez-vous' : 'Modifier le rendez-vous'} onClose={() => setEdit(null)}>
           <EditForm fields={fields} initial={isNew ? {} : { start: local(edit.start), status: STATUS[edit.status][1], reason: edit.reason || '' }} onCancel={() => setEdit(null)} onSubmit={save} />

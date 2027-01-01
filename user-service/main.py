@@ -1,9 +1,10 @@
 """Gestion des comptes (administrateur, médecin, patient)."""
-import logging, os
+import logging, os, time
 from datetime import datetime, timezone
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST, Histogram, generate_latest
 from pymongo import MongoClient
 
 AUTH = os.getenv("AUTH_SERVICE_URL", "http://localhost:3001")
@@ -78,6 +79,24 @@ def not_self(user, uid):
 
 
 Admin, Doctor = Depends(allow("admin")), Depends(allow("doctor"))
+
+
+DURATION = Histogram("http_request_duration_seconds", "Durée des requêtes HTTP", ["method", "status"])
+
+
+@app.middleware("http")
+async def measure(request: Request, call_next):
+    if request.url.path == "/metrics":
+        return await call_next(request)
+    start = time.perf_counter()
+    response = await call_next(request)
+    DURATION.labels(request.method, response.status_code).observe(time.perf_counter() - start)
+    return response
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/health")
